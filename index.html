@@ -175,7 +175,7 @@ const held = {};
 function mkPlayer(i){
   const d = PDEF[i], s = map.spawn[i];
   return { id:i, name:d.name, color:d.color, dark:d.dark, keys:d.keys, x:s[0], y:s[1], vx:0, vy:0, a:0, va:0, dir:1,
-           hp:4, gt:0, onG:false, fallen:false, dead:false, escaped:false, weapon:null, ammo:0, cd:0, hurt:0, lean:0, onHead:0, cp:0, respawnT:0, protect:0, skin:((chosen[i]|0) % SKINS.length + SKINS.length) % SKINS.length };
+           hp:4, gt:0, onG:false, fallen:false, dead:false, escaped:false, weapon:null, ammo:0, cd:0, hurt:0, lean:0, onHead:0, thrust:0, landT:0, cp:0, respawnT:0, protect:0, skin:((chosen[i]|0) % SKINS.length + SKINS.length) % SKINS.length };
 }
 
 function newRound(){
@@ -243,13 +243,27 @@ function release(p,d){
     p.vy = -8; p.vx = d*2.5; p.va = -Math.sign(p.a || 1)*0.055; p.fallen = false; p.gt = 0; p.dir = d; SFX.jump(); puff(p);
     return;
   }
-  const s = Math.sin(p.a), c = Math.cos(p.a), J = 12.5;
-  p.vx = p.vx*0.2 + s*J;
-  p.vy = -c*J;
-  p.va = Math.sign(p.a)*0.004;
+  // Thruster jump: a kick straight out of the feet along the body, then a few frames of push
+  const s = Math.sin(p.a), c = Math.cos(p.a);
+  p.vx = p.vx*0.1 + s*JUMP_KICK;
+  p.vy = -c*JUMP_KICK;
+  p.thrust = THRUST_FRAMES;
+  p.va = Math.sign(p.a)*0.003;
   p.dir = p.a > 0.02 ? 1 : p.a < -0.02 ? -1 : d;
-  p.gt = 0; p.onG = false;
-  SFX.jump(); puff(p);
+  p.gt = 0; p.onG = false; p.landT = 0;
+  SFX.jump(); tone(140,0.18,'sawtooth',0.035,60);
+  thrustFx(p, 10);
+}
+
+const JUMP_KICK = 8.5, THRUST_FRAMES = 7, THRUST_ACC = 0.75;
+function footPoint(p){ return {x: p.x - 20*Math.sin(p.a), y: p.y + 20*Math.cos(p.a)}; }
+function thrustFx(p, n){
+  const f = footPoint(p), s = Math.sin(p.a), c = Math.cos(p.a);
+  for(let i=0;i<n;i++){
+    const sp = rand(2,5), spread = rand(-0.5,0.5);
+    parts.push({x:f.x + rand(-6,6)*c, y:f.y + rand(-6,6)*s, vx:(-s + spread*c)*sp + p.vx*0.3, vy:(c + spread*s)*sp + p.vy*0.3,
+                life:rand(10,20), max:20, col: i%3 === 0 ? '#ffd23f' : 'rgba(230,230,230,1)', size:rand(2,5), g:0.05});
+  }
 }
 
 /* ---------------- WEAPONS ---------------- */
@@ -386,29 +400,48 @@ function resolveTerrain(p){
 
 function updP(p){
   if(p.escaped) return;
+  if(p.thrust > 0){           // keep pushing along the body for a few frames
+    p.thrust--; p.vx += Math.sin(p.a)*THRUST_ACC; p.vy -= Math.cos(p.a)*THRUST_ACC;
+    if(p.thrust % 2 === 0) thrustFx(p, 3);
+  }
   p.vy = Math.min(p.vy + 0.5, 16);
   p.vx *= 0.995;
-  p.a += p.va; p.va *= 0.99;
+  if(!p.onG) p.a += p.va;   // in the air: spin freely (on the ground we rotate around the feet below)
+  p.va *= 0.99;
   while(p.a > Math.PI) p.a -= Math.PI*2;
   while(p.a < -Math.PI) p.a += Math.PI*2;
 
-  const wasOn = p.onG; let landed = false;
+  const wasOn = p.onG, impactVy = p.vy; let landed = false;
   for(let st=0; st<2; st++){ p.x += p.vx/2; p.y += p.vy/2; if(resolveTerrain(p)) landed = true; }
   if(p.onHead > 0){ landed = true; p.onHead--; }     // standing on the other player's head
   p.onG = landed;
   if(landed){
-    if(!wasOn && !p.fallen && (Math.abs(p.a) > 1.0 || p.dead)) { p.fallen = true; shake = Math.max(shake,2); }
+    if(!wasOn){
+      // LANDING IMPACT: momentum tips the body forward, then it wobbles back (slight ragdoll)
+      p.thrust = 0;
+      const hard = clamp(impactVy/16, 0, 1);
+      p.va += p.vx*0.011 + Math.sign(p.a || p.vx)*hard*0.02;
+      p.landT = 30;
+      if(!p.dead){ for(let i=0;i<5+hard*8;i++){ const f = footPoint(p); parts.push({x:f.x+rand(-12,12), y:f.y-2, vx:rand(-2,2), vy:rand(-1.5,-0.2), life:16, max:16, col:'rgba(220,220,220,1)', size:rand(2,4), g:0.02}); }
+        tone(110 - hard*40, 0.09, 'square', 0.03 + hard*0.03, 50); if(hard > 0.75) shake = Math.max(shake, 3); }
+      if(!p.fallen && (Math.abs(p.a) > 1.15 || p.dead)) { p.fallen = true; shake = Math.max(shake,2); }
+    }
     p.gt = 6;
-    p.vx *= 0.82;
-    if(p.fallen){ const tgt = p.a >= 0 ? Math.PI/2 : -Math.PI/2; p.va += (tgt-p.a)*0.05; p.va *= 0.7; }
-    else if(p.lean && !p.dead && state !== 'count'){
+    p.vx *= p.landT > 22 ? 0.9 : 0.8;
+    const foot = footPoint(p);          // rotate around the feet while standing
+    if(p.fallen){ const tgt = p.a >= 0 ? Math.PI/2 : -Math.PI/2; p.va += (tgt-p.a)*0.05; p.va *= 0.7; p.a += p.va; }
+    else if(p.lean && !p.dead && state !== 'count' && p.landT < 18){
       // leaning: rotate towards the 45-degree limit at the chosen lean speed
       const rate = MAXLEAN / LEAN_FRAMES[leanLevel], tgt = p.lean*MAXLEAN;
       p.dir = p.lean;
       if(Math.abs(tgt - p.a) <= rate) p.a = tgt; else p.a += Math.sign(tgt - p.a)*rate;
       p.va = 0;
     }
-    else { p.va += -p.a*0.08; p.va *= 0.8; }
+    else if(p.landT > 0){ p.va += -p.a*0.018; p.va *= 0.9; p.a += p.va; }   // settling wobble
+    else { p.va += -p.a*0.04; p.va *= 0.82; p.a += p.va; }
+    if(!p.fallen && Math.abs(p.a) > 1.15){ p.fallen = true; }        // tipped too far: fall over
+    if(!p.fallen){ p.x = foot.x + 20*Math.sin(p.a); p.y = foot.y - 20*Math.cos(p.a); }
+    if(p.landT > 0) p.landT--;
   } else p.gt--;
 
   if(p.x < 16){ p.x = 16; p.vx = Math.abs(p.vx)*0.4; }
