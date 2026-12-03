@@ -255,6 +255,7 @@ function release(p,d){
   thrustFx(p, 10);
 }
 
+const INERTIA = 0.0165;   // how much sideways landing speed tips you over
 const JUMP_KICK = 8.5, THRUST_FRAMES = 7, THRUST_ACC = 0.75;
 function footPoint(p){ return {x: p.x - 20*Math.sin(p.a), y: p.y + 20*Math.cos(p.a)}; }
 function thrustFx(p, n){
@@ -420,13 +421,12 @@ function updP(p){
       // LANDING IMPACT: momentum tips the body forward, then it wobbles back (slight ragdoll)
       p.thrust = 0;
       const hard = clamp(impactVy/16, 0, 1);
-      p.va += p.vx*0.011 + Math.sign(p.a || p.vx)*hard*0.02;
+      p.va += p.vx*INERTIA + Math.sign(p.a || p.vx)*hard*0.01;
       p.landT = 30;
       if(!p.dead){ for(let i=0;i<5+hard*8;i++){ const f = footPoint(p); parts.push({x:f.x+rand(-12,12), y:f.y-2, vx:rand(-2,2), vy:rand(-1.5,-0.2), life:16, max:16, col:'rgba(220,220,220,1)', size:rand(2,4), g:0.02}); }
         tone(110 - hard*40, 0.09, 'square', 0.03 + hard*0.03, 50); }
-      // hard landings: the body takes the hit - a small bounce and an extra lurch, like a ragdoll
-      if(hard > 0.82 && !p.fallen){ p.vy = -impactVy*0.15; p.vx *= 0.75; p.va += Math.sign(p.a || p.vx || 1)*(hard-0.82)*0.12; p.landT = 40; }
-      if(!p.fallen && (Math.abs(p.a) > 1.15 || p.dead)) { p.fallen = true; }
+
+      if(!p.fallen && (Math.abs(p.a) > 1.4 || p.dead)) { p.fallen = true; }
     }
     p.gt = 6;
     p.vx *= p.landT > 22 ? 0.9 : 0.8;
@@ -439,9 +439,9 @@ function updP(p){
       if(Math.abs(tgt - p.a) <= rate) p.a = tgt; else p.a += Math.sign(tgt - p.a)*rate;
       p.va = 0;
     }
-    else if(p.landT > 0){ p.va += -p.a*0.018; p.va *= 0.9; p.a += p.va; }   // settling wobble
+    else if(p.landT > 0){ p.va += -p.a*0.014 + Math.sin(p.a)*0.004; p.va *= 0.9; p.a += p.va; }   // settling wobble
     else { p.va += -p.a*0.04; p.va *= 0.82; p.a += p.va; }
-    if(!p.fallen && Math.abs(p.a) > 1.15){ p.fallen = true; }        // tipped too far: fall over
+    if(!p.fallen && Math.abs(p.a) > 1.4){ p.fallen = true; }        // tipped too far: fall over
     if(!p.fallen){ p.x = foot.x + 20*Math.sin(p.a); p.y = foot.y - 20*Math.cos(p.a); }
     if(p.landT > 0) p.landT--;
   } else p.gt--;
