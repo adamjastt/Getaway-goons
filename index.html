@@ -414,6 +414,8 @@ function updP(p){
 
   const wasOn = p.onG, impactVy = p.vy; let landed = false;
   for(let st=0; st<2; st++){ p.x += p.vx/2; p.y += p.vy/2; if(resolveTerrain(p)) landed = true; }
+  // stay stuck to the ground while standing/tipping (stops flickering in and out of 'landed')
+  if(!landed && wasOn && p.vy >= 0 && p.thrust <= 0){ const ox = p.x, oy = p.y; p.y += 8; if(resolveTerrain(p)) landed = true; else { p.x = ox; p.y = oy; } }
   if(p.onHead > 0){ landed = true; p.onHead--; }     // standing on the other player's head
   p.onG = landed;
   if(landed){
@@ -430,7 +432,9 @@ function updP(p){
     }
     p.gt = 6;
     p.vx *= p.landT > 22 ? 0.9 : 0.8;
-    const foot = footPoint(p);          // rotate around the feet while standing
+    // rotate around the toe corner that's touching the ground (the side you're tipping towards)
+    const sg = p.a >= 0 ? 1 : -1, cA = Math.cos(p.a), sA = Math.sin(p.a);
+    const piv = {x: p.x + sg*12*cA - 20*sA, y: p.y + sg*12*sA + 20*cA};
     if(p.fallen){ const tgt = p.a >= 0 ? Math.PI/2 : -Math.PI/2; p.va += (tgt-p.a)*0.05; p.va *= 0.7; p.a += p.va; }
     else if(p.lean && !p.dead && state !== 'count' && p.landT < 18){
       // leaning: rotate towards the 45-degree limit at the chosen lean speed
@@ -442,7 +446,7 @@ function updP(p){
     else if(p.landT > 0){ p.va += -p.a*0.014 + Math.sin(p.a)*0.004; p.va *= 0.9; p.a += p.va; }   // settling wobble
     else { p.va += -p.a*0.04; p.va *= 0.82; p.a += p.va; }
     if(!p.fallen && Math.abs(p.a) > 1.4){ p.fallen = true; }        // tipped too far: fall over
-    if(!p.fallen){ p.x = foot.x + 20*Math.sin(p.a); p.y = foot.y - 20*Math.cos(p.a); }
+    if(!p.fallen){ const c2 = Math.cos(p.a), s2 = Math.sin(p.a); p.x = piv.x - (sg*12*c2 - 20*s2); p.y = piv.y - (sg*12*s2 + 20*c2); }
     if(p.landT > 0) p.landT--;
   } else p.gt--;
 
