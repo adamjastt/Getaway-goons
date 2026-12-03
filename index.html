@@ -80,7 +80,9 @@ const PDEF = [
 const MAXLEAN = Math.PI/4;               // 45 degrees
 const LEAN_NAMES = ['VERY SLOW','SLOW','NORMAL','FAST','VERY FAST'];
 const LEAN_FRAMES = [55,40,28,19,13];    // frames to reach full 45-degree lean
-let leanLevel = 2;
+let leanLevel = 2, chosen = [0,1];
+try { const c = JSON.parse(localStorage.getItem('gg_skins')); if(Array.isArray(c) && c.length === 2) chosen = c.map(v => (v|0)); } catch(e){}
+function saveSkins(){ try { localStorage.setItem('gg_skins', JSON.stringify(chosen)); } catch(e){} }
 try { const s = parseInt(localStorage.getItem('gg_lean')); if(s >= 0 && s < 5) leanLevel = s; } catch(e){}
 function saveLean(){ try { localStorage.setItem('gg_lean', String(leanLevel)); } catch(e){} }
 
@@ -91,7 +93,7 @@ const held = {};
 function mkPlayer(i){
   const d = PDEF[i], s = map.spawn[i];
   return { id:i, name:d.name, color:d.color, dark:d.dark, keys:d.keys, x:s[0], y:s[1], vx:0, vy:0, a:0, va:0, dir:1,
-           hp:4, gt:0, onG:false, fallen:false, dead:false, escaped:false, weapon:null, ammo:0, cd:0, hurt:0, lean:0 };
+           hp:4, gt:0, onG:false, fallen:false, dead:false, escaped:false, weapon:null, ammo:0, cd:0, hurt:0, lean:0, skin:((chosen[i]|0) % SKINS.length + SKINS.length) % SKINS.length };
 }
 
 function newRound(){
@@ -111,6 +113,12 @@ addEventListener('keydown', e => {
   held[e.code] = true; audio();
   if(state === 'menu' || state === 'matchEnd'){
     if(e.code === 'Space' || e.code === 'Enter'){ score = [0,0]; newRound(); }
+    if(state === 'menu'){
+      const n = SKINS.length;
+      if(e.code === 'KeyW') chosen[0] = (chosen[0]+n-1)%n; if(e.code === 'KeyE') chosen[0] = (chosen[0]+1)%n;
+      if(e.code === 'KeyI') chosen[1] = (chosen[1]+n-1)%n; if(e.code === 'KeyO') chosen[1] = (chosen[1]+1)%n;
+      if(['KeyW','KeyE','KeyI','KeyO'].includes(e.code)){ saveSkins(); SFX.pick(); }
+    }
     if(state === 'menu' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')){
       leanLevel = clamp(leanLevel + (e.code === 'ArrowRight' ? 1 : -1), 0, 4); saveLean(); SFX.beep(500 + leanLevel*80);
     }
@@ -156,7 +164,7 @@ function fire(p){
   if(!p.weapon || p.cd > 0 || p.dead) return;
   const c = Math.cos(p.a), s = Math.sin(p.a), d = p.dir;
   const aimA = p.a*0.3, ax = d*Math.cos(aimA), ay = d*Math.sin(aimA);
-  const lx = d*32, ly = -4;
+  const lx = d*36, ly = -9;
   const mx = p.x + lx*c - ly*s, my = p.y + lx*s + ly*c;
   const w = p.weapon;
   if(w === 'pistol'){
@@ -178,8 +186,9 @@ function fire(p){
 
 function hitTest(p,x,y){
   if(Math.hypot(p.x-x, p.y-y) < R+2) return true;
-  const hx = p.x + 26*Math.sin(p.a), hy = p.y - 26*Math.cos(p.a);
-  return Math.hypot(hx-x, hy-y) < 13;
+  const hx = p.x + 44*Math.sin(p.a), hy = p.y - 44*Math.cos(p.a);
+  const mx = p.x + 22*Math.sin(p.a), my = p.y - 22*Math.cos(p.a);
+  return Math.hypot(hx-x, hy-y) < 15 || Math.hypot(mx-x, my-y) < 16;
 }
 
 function damage(p,dmg,kx,ky,kva){
@@ -498,45 +507,110 @@ function drawVehicle(){
   }
 }
 
-function drawGun(w){
-  if(w === 'pistol'){ ctx.fillStyle = '#333'; ctx.fillRect(14,-8,16,6); ctx.fillRect(14,-4,5,8); }
-  else if(w === 'shotgun'){ ctx.fillStyle = '#5a3a1a'; ctx.fillRect(6,-7,10,7); ctx.fillStyle = '#333'; ctx.fillRect(14,-8,22,5); }
-  else if(w === 'rocket'){ ctx.fillStyle = '#4b5320'; ctx.fillRect(0,-12,36,10); ctx.fillStyle = '#ff4d4d'; ctx.fillRect(33,-11,5,8); }
+/* ---------------- CHARACTER SPRITES ----------------
+   Every skin uses this ONE body template, so the silhouette never changes.
+   Skins only recolour the regions and add detail pixels INSIDE the template.
+   Codes: H hair/hat, S skin, E eye, T top, A arm, P trousers, F shoes, . empty   (facing right) */
+const PX = 4;                     // screen pixels per sprite pixel
+const TEMPLATE = [
+  '.HHHHHH.',
+  '.HHHHHHH',
+  '.SSSSSSS',
+  '.SSSSSES',
+  '.SSSSSSS',
+  '..SSSSS.',
+  '.TTTTTT.',
+  '.TTTTAT.',
+  '.TTTTAT.',
+  '.TTTTAT.',
+  '.TTTTAT.',
+  '.TTTTAT.',
+  '.TTTTST.',
+  '.PPPPP..',
+  '.PPPPP..',
+  '.PPPPP..',
+  '.PPPPP..',
+  '.PPPPP..',
+  '.FFFFFF.'
+];
+const SPR_W = 8, SPR_H = TEMPLATE.length;
+
+/* To add a skin: copy one of these. c = region colours, mask = robber eye-band,
+   px = extra detail pixels [x, y, colour] (only drawn where the template has a body pixel). */
+const SKINS = [
+  { name:'RED GOON',     c:{H:'#9e1b26',S:'#f1c27d',E:'#fff',T:'#e63946',A:'#c42d39',P:'#2b2d42',F:'#151515'}, mask:true },
+  { name:'BLUE GOON',    c:{H:'#1d4799',S:'#c68642',E:'#fff',T:'#3a86ff',A:'#2c6fd6',P:'#2b2d42',F:'#151515'}, mask:true },
+  { name:'CAT BURGLAR',  c:{H:'#151515',S:'#e0ac69',E:'#7CFC9A',T:'#222',A:'#111',P:'#1a1a1a',F:'#000'}, mask:true,
+    px:[[1,0,'#151515'],[6,0,'#151515'],[2,8,'#555'],[3,8,'#555'],[4,8,'#555']] },
+  { name:'BUILDER',      c:{H:'#ffd23f',S:'#f1c27d',E:'#222',T:'#ff8c1a',A:'#e67a10',P:'#3f5f8a',F:'#5a3a1a'},
+    px:[[7,1,'#e6b800'],[1,9,'#e8e8e8'],[2,9,'#e8e8e8'],[3,9,'#e8e8e8'],[4,9,'#e8e8e8'],[6,9,'#e8e8e8'],[1,4,'#8d5524'],[2,4,'#8d5524']] },
+  { name:'BANK MANAGER', c:{H:'#6b4423',S:'#ffdbac',E:'#222',T:'#2f3542',A:'#232833',P:'#2f3542',F:'#111'},
+    px:[[6,6,'#fff'],[6,7,'#d62828'],[6,8,'#d62828'],[6,9,'#d62828'],[5,2,'#444'],[6,2,'#444'],[7,2,'#444']] },
+  { name:'TRACKSUIT TEZ',c:{H:'#c8a165',S:'#f1c27d',E:'#222',T:'#2a9d8f',A:'#fff',P:'#2a9d8f',F:'#f4f4f4'},
+    px:[[3,13,'#fff'],[3,14,'#fff'],[3,15,'#fff'],[3,16,'#fff'],[3,17,'#fff'],[5,6,'#fff']] },
+  { name:'GRAN',         c:{H:'#d9d9d9',S:'#ffdbac',E:'#222',T:'#b56576',A:'#9d5468',P:'#6d597a',F:'#4a3728'},
+    px:[[1,1,'#d9d9d9'],[5,3,'#555'],[7,3,'#555'],[2,8,'#e5989b'],[3,10,'#e5989b'],[2,12,'#e5989b']] },
+  { name:'CHEF',         c:{H:'#ffffff',S:'#e0ac69',E:'#222',T:'#f4f4f4',A:'#e2e2e2',P:'#333',F:'#111'},
+    px:[[1,1,'#e6e6e6'],[6,7,'#333'],[6,9,'#333'],[6,11,'#333'],[4,4,'#3b2a1a'],[5,4,'#3b2a1a'],[6,4,'#3b2a1a']] }
+];
+
+function shade(hex, f){
+  const n = parseInt(hex.slice(1),16); let r = n>>16, g = (n>>8)&255, b = n&255;
+  r = clamp(Math.round(r*f),0,255); g = clamp(Math.round(g*f),0,255); b = clamp(Math.round(b*f),0,255);
+  return '#' + ((1<<24)|(r<<16)|(g<<8)|b).toString(16).slice(1);
+}
+
+const spriteCache = {};
+function getSprite(skinIdx, mode){            // mode: 'live' | 'dead' | 'flash'
+  const key = skinIdx + mode; if(spriteCache[key]) return spriteCache[key];
+  const sk = SKINS[skinIdx], c = document.createElement('canvas'); c.width = SPR_W; c.height = SPR_H;
+  const g = c.getContext('2d');
+  const grid = TEMPLATE.map(r => r.split(''));
+  for(let y=0;y<SPR_H;y++) for(let x=0;x<SPR_W;x++){
+    const code = grid[y][x]; if(code === '.') continue;
+    let col;
+    if(mode === 'flash') col = '#ffffff';
+    else {
+      col = sk.c[code] || '#f0f';
+      if(sk.mask && (y === 2 || y === 3) && code !== 'E') col = '#151515';
+      if(code === 'E' && mode === 'dead') col = '#ff3b3b';
+      if(x === 1 && 'HTPF'.includes(code)) col = shade(col, 0.8);     // back-edge shading for depth
+      if(y === 18) col = shade(col, 1);
+    }
+    g.fillStyle = col; g.fillRect(x,y,1,1);
+  }
+  if(mode !== 'flash' && sk.px) for(const [x,y,col] of sk.px){
+    if(TEMPLATE[y] && TEMPLATE[y][x] !== '.' && !(mode === 'dead' && TEMPLATE[y][x] === 'E')){ g.fillStyle = col; g.fillRect(x,y,1,1); }
+  }
+  if(mode === 'dead'){ g.fillStyle = '#ff3b3b'; g.fillRect(6,3,1,1); }
+  return spriteCache[key] = c;
+}
+
+function drawSkin(skinIdx, mode, x, y, scale){   // for menus: feet at y
+  const s = getSprite(skinIdx, mode); ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(s, x - SPR_W*scale/2, y - SPR_H*scale, SPR_W*scale, SPR_H*scale);
+}
+
+function drawGun(w){   // pixel-style guns, held at the hand (local x ~6, y ~-6)
+  if(w === 'pistol'){ ctx.fillStyle = '#2b2b2b'; ctx.fillRect(6,-12,20,6); ctx.fillRect(6,-6,6,8); ctx.fillStyle = '#555'; ctx.fillRect(10,-12,12,2); }
+  else if(w === 'shotgun'){ ctx.fillStyle = '#6b4423'; ctx.fillRect(-2,-10,12,8); ctx.fillStyle = '#2b2b2b'; ctx.fillRect(8,-12,30,6); ctx.fillStyle = '#6b4423'; ctx.fillRect(18,-6,10,4); }
+  else if(w === 'rocket'){ ctx.fillStyle = '#4b5320'; ctx.fillRect(-10,-18,48,12); ctx.fillStyle = '#3a4019'; ctx.fillRect(-10,-8,48,2); ctx.fillStyle = '#ff4d4d'; ctx.fillRect(38,-16,6,8); ctx.fillStyle = '#2b2b2b'; ctx.fillRect(6,-6,6,8); }
 }
 
 function drawPlayer(p){
   ctx.save();
-  ctx.translate(p.x, p.y + (1 - Math.abs(Math.cos(p.a)))*9);
+  ctx.translate(p.x, p.y + (1 - Math.abs(Math.cos(p.a)))*4);
   ctx.rotate(p.a);
   ctx.scale(p.dir, 1);
-  const flash = p.hurt > 0 && tick%4 < 2;
-  // legs
-  const kick = p.onG ? 0 : 4;
-  ctx.fillStyle = '#23263a'; ctx.fillRect(-9, 8, 7, 12 - kick*0.3); ctx.fillRect(2, 8 - 0, 7, 12);
-  ctx.fillStyle = '#111'; ctx.fillRect(-10, 17, 10, 4); ctx.fillRect(2, 17, 10, 4);
-  // back arm
-  const swing = p.weapon ? 0 : clamp(-p.vy*0.08, -1, 1);
-  ctx.strokeStyle = flash ? '#fff' : p.dark; ctx.lineWidth = 6; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(-8,-10); ctx.lineTo(-14 - swing*4, 2 - swing*14); ctx.stroke();
-  // torso
-  ctx.fillStyle = flash ? '#fff' : p.color; rr(-12,-16,24,27,7); ctx.fill();
-  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(-12,4,24,4);
-  // head
-  ctx.fillStyle = flash ? '#fff' : '#f1c27d'; ctx.beginPath(); ctx.arc(0,-27,11,0,Math.PI*2); ctx.fill();
-  ctx.fillStyle = p.dark; ctx.beginPath(); ctx.arc(0,-29,11.5,Math.PI,0); ctx.fill(); ctx.fillRect(-12,-31,24,4);
-  ctx.beginPath(); ctx.arc(0,-41,4,0,Math.PI*2); ctx.fill();
-  // mask + eyes
-  ctx.fillStyle = '#111'; ctx.fillRect(-11,-27,23,6);
-  if(p.dead){ ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; ctx.beginPath(); for(const ex of [2,8]){ ctx.moveTo(ex-2,-26); ctx.lineTo(ex+2,-22); ctx.moveTo(ex+2,-26); ctx.lineTo(ex-2,-22); } ctx.stroke(); }
-  else { ctx.fillStyle = '#fff'; ctx.fillRect(2,-26,4,4); ctx.fillRect(8,-26,3,4); }
-  // front arm + gun
-  if(p.weapon){ drawGun(p.weapon); ctx.strokeStyle = flash ? '#fff' : p.color; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(4,-10); ctx.lineTo(15,-5); ctx.stroke(); }
-  else { ctx.strokeStyle = flash ? '#fff' : p.color; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(6,-10); ctx.lineTo(13 + swing*4, 2 - swing*14); ctx.stroke(); }
+  const mode = (p.hurt > 0 && tick%4 < 2) ? 'flash' : p.dead ? 'dead' : 'live';
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(getSprite(p.skin, mode), -SPR_W*PX/2, R - SPR_H*PX, SPR_W*PX, SPR_H*PX);
+  if(p.weapon) drawGun(p.weapon);
   ctx.restore();
 
   if(!p.dead && !p.escaped){
-    for(let i=0;i<4;i++){ ctx.fillStyle = i < p.hp ? p.color : 'rgba(0,0,0,0.4)'; ctx.fillRect(p.x - 22 + i*11, p.y - 62, 9, 5); }
-    if(p.weapon) txt(WNAME[p.weapon] + ' x' + p.ammo, p.x, p.y - 74, 12, WCOL[p.weapon]);
+    for(let i=0;i<4;i++){ ctx.fillStyle = i < p.hp ? p.color : 'rgba(0,0,0,0.4)'; ctx.fillRect(p.x - 22 + i*11, p.y - 72, 9, 5); }
+    if(p.weapon) txt(WNAME[p.weapon] + ' x' + p.ammo, p.x, p.y - 84, 12, WCOL[p.weapon]);
   }
 }
 
@@ -584,17 +658,23 @@ function drawHUD(){
 
 function drawMenu(){
   ctx.fillStyle = 'rgba(5,5,15,0.7)'; ctx.fillRect(0,0,W,H);
-  txt('GETAWAY GOONS', W/2, 140, 84, '#ffd23f');
-  txt('Race to the getaway or knock your mate out. First to 3 wins.', W/2, 215, 22, '#fff');
-  const boxes = [[W/2-260, PDEF[0]], [W/2+260, PDEF[1]]];
-  for(const [x,d] of boxes){
-    ctx.fillStyle = 'rgba(255,255,255,0.07)'; rr(x-190, 270, 380, 210, 16); ctx.fill();
-    ctx.strokeStyle = d.color; ctx.lineWidth = 3; rr(x-190, 270, 380, 210, 16); ctx.stroke();
-    txt(d.name, x, 305, 34, d.color);
-    txt(d.label, x, 360, 46, '#fff');
-    txt('hold to lean, release to jump', x, 405, 18, '#ccc', 'center', false);
-    txt(d.fire + '  =  fire weapon', x, 445, 24, '#ffd23f');
+  txt('GETAWAY GOONS', W/2, 125, 84, '#ffd23f');
+  txt('Race to the getaway or knock your mate out. First to 3 wins.', W/2, 200, 22, '#fff');
+  const boxes = [[W/2-260, PDEF[0], 0], [W/2+260, PDEF[1], 1]];
+  for(const [x,d,i] of boxes){
+    ctx.fillStyle = 'rgba(255,255,255,0.07)'; rr(x-200, 250, 400, 240, 16); ctx.fill();
+    ctx.strokeStyle = d.color; ctx.lineWidth = 3; rr(x-200, 250, 400, 240, 16); ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; rr(x-185, 265, 130, 210, 12); ctx.fill();
+    drawSkin(chosen[i], 'live', x-120, 420, 6);
+    txt(SKINS[chosen[i]].name, x-120, 445, 13, '#fff');
+    txt('\u25c0 ' + d.keys[0].slice(3) + '   ' + d.keys[1].slice(3) + ' \u25b6', x-120, 465, 13, '#aaa', 'center', false);
+    txt(d.name, x+70, 290, 32, d.color);
+    txt(d.label, x+70, 345, 40, '#fff');
+    txt('hold to lean,', x+70, 385, 15, '#ccc', 'center', false);
+    txt('release to jump', x+70, 405, 15, '#ccc', 'center', false);
+    txt(d.fire + ' = fire', x+70, 445, 22, '#ffd23f');
   }
+  txt('Pick a skin: W / E for Red, I / O for Blue', W/2, 232, 15, '#aaa', 'center', false);
   txt('You can lean up to 45°. More lean = longer, flatter jump. Little lean = high jump.', W/2, 520, 19, '#fff');
   ctx.fillStyle = 'rgba(255,255,255,0.08)'; rr(W/2-230, 548, 460, 52, 12); ctx.fill();
   txt('LEAN SPEED:   ◀  ' + LEAN_NAMES[leanLevel] + '  ▶', W/2, 574, 24, '#7fd6ff');
