@@ -51,6 +51,17 @@ function finishMap(m, finalTop){
   m.width = LEN;
   if(m.veh === 'heli'){ m.zone = {x:LEN-200, y:finalTop-230, w:40, h:150}; m.heli = {x:LEN-180, y:finalTop-300}; }
   const f = m.plats[0]; m.spawn = [[70, f.y-30], [150, f.y-30]];
+  // invisible checkpoints: roughly every 550px, at the start of a main platform, clear of crates
+  m.checkpoints = [{x:110, y:f.y-30}];
+  const mains = m.plats.filter(r => ['bld','car','pier'].includes(r.k)).sort((a,b) => a.x - b.x);
+  for(const r of mains){
+    const lastCp = m.checkpoints[m.checkpoints.length-1];
+    if(r.x - lastCp.x < 430 || r.x > LEN - 450) continue;
+    const cx = r.x + 50;
+    let top = r.y;   // stand on whatever is highest at this spot (a crate on the carriage, etc.)
+    for(const o of m.plats) if(o !== r && o.k !== 'ledge' && cx > o.x-22 && cx < o.x+o.w+22 && o.y < top && o.y+o.h >= r.y-1) top = o.y;
+    m.checkpoints.push({x:cx, y:top-30});
+  }
   // weapon crate spots: on top of surfaces, not inside anything, not at the very start or end
   m.pickups = [];
   for(const r of m.plats){
@@ -156,13 +167,13 @@ function saveLean(){ try { localStorage.setItem('gg_lean', String(leanLevel)); }
 
 let cam = {x:0, y:0, z:1};
 let state = 'menu', timer = 0, map = MAPS[0], mapIdx = 0, players = [], bullets = [], parts = [], pickups = [], pops = [];
-let pickT = 0, score = [0,0], deathT = 0, escaper = null, escT = 0, esc = {x:0,y:0}, shake = 0, tick = 0, roundMsg = '', roundCol = '#fff', scroll = 0;
+let pickT = 0, score = [0,0], escaper = null, escT = 0, esc = {x:0,y:0}, shake = 0, tick = 0, roundMsg = '', roundCol = '#fff', scroll = 0;
 const held = {};
 
 function mkPlayer(i){
   const d = PDEF[i], s = map.spawn[i];
   return { id:i, name:d.name, color:d.color, dark:d.dark, keys:d.keys, x:s[0], y:s[1], vx:0, vy:0, a:0, va:0, dir:1,
-           hp:4, gt:0, onG:false, fallen:false, dead:false, escaped:false, weapon:null, ammo:0, cd:0, hurt:0, lean:0, skin:((chosen[i]|0) % SKINS.length + SKINS.length) % SKINS.length };
+           hp:4, gt:0, onG:false, fallen:false, dead:false, escaped:false, weapon:null, ammo:0, cd:0, hurt:0, lean:0, cp:0, respawnT:0, protect:0, skin:((chosen[i]|0) % SKINS.length + SKINS.length) % SKINS.length };
 }
 
 function newRound(){
@@ -171,7 +182,7 @@ function newRound(){
   players = [mkPlayer(0), mkPlayer(1)];
   bullets = []; parts = []; pickups = []; pops = [];
   for(let i=0;i<4;i++) spawnPickup(); pickT = 300;
-  deathT = 0; escaper = null; escT = 0; esc = {x:0,y:0};
+  escaper = null; escT = 0; esc = {x:0,y:0};
   state = 'count'; timer = 180; SFX.beep(440);
   updCam(true);
 }
@@ -283,7 +294,7 @@ function hitTest(p,x,y){
 
 function damage(p,dmg,kx,ky,kva){
   p.vx += kx; p.vy += ky; p.va += kva;
-  if(p.dead || p.escaped) return;
+  if(p.dead || p.escaped || p.protect > 0) return;
   p.hp -= dmg; p.hurt = 8; SFX.hit();
   if(p.hp <= 0) kill(p);
 }
@@ -291,7 +302,16 @@ function damage(p,dmg,kx,ky,kva){
 function kill(p){
   if(p.dead) return;
   p.dead = true; p.fallen = true; p.hp = 0; p.weapon = null; p.va += rand(-0.15,0.15);
-  if(state === 'play' && !deathT && !escaper) deathT = 80;
+  p.respawnT = 100;   // ~1.7 seconds, then back to the last checkpoint
+}
+
+function respawn(p){
+  const c = map.checkpoints[p.cp], other = players[1 - p.id];
+  let x = c.x;
+  if(other && !other.dead && Math.abs(other.x - x) < 40 && Math.abs(other.y - c.y) < 60) x += 45;
+  Object.assign(p, {x, y:c.y, vx:0, vy:0, a:0, va:0, dead:false, fallen:false, hp:4, weapon:null, ammo:0, hurt:0, gt:0, onG:false, protect:100});
+  for(let i=0;i<14;i++) parts.push({x:p.x+rand(-14,14), y:p.y+rand(-40,20), vx:rand(-1.5,1.5), vy:rand(-2,0), life:25, max:25, col:'#fff', size:rand(2,4), g:0});
+  SFX.pick();
 }
 
 function explode(x,y,owner){
@@ -364,7 +384,9 @@ function updP(p){
     if(map.name === 'THE DOCKS'){ SFX.splash(); for(let i=0;i<20;i++) parts.push({x:p.x, y:645, vx:rand(-3,3), vy:rand(-7,-2), life:30, max:30, col:'#9ad1ff', size:rand(2,5), g:0.3}); }
     kill(p);
   }
-  p.cd--; p.hurt--;
+  p.cd--; p.hurt--; if(p.protect > 0) p.protect--;
+  // reach checkpoints (invisible)
+  if(!p.dead){ while(p.cp + 1 < map.checkpoints.length && p.x >= map.checkpoints[p.cp+1].x && p.onG) p.cp++; }
 }
 
 function playerBump(){
@@ -436,10 +458,6 @@ function roundLogic(){
     if(escT > 100) endRound(escaper.id, true);
     return;
   }
-  if(deathT > 0){
-    if(--deathT === 0){ const alive = players.filter(p => !p.dead); endRound(alive.length === 1 ? alive[0].id : -1, false); }
-    return;
-  }
   for(const p of players){
     if(!p.dead && circleRect(p, map.zone)){
       escaper = p; p.escaped = true; p.a = 0; p.va = 0; p.vx = 0; p.vy = 0; escT = 0; SFX.win(); return;
@@ -451,9 +469,8 @@ function endRound(w, escaped){
   if(w >= 0){
     score[w]++;
     roundCol = PDEF[w].color;
-    roundMsg = escaped ? PDEF[w].name + ' GOT AWAY!' : PDEF[w].name + ' WINS THE ROUND!';
-    if(!escaped) SFX.win();
-  } else { roundMsg = 'DOUBLE KNOCKOUT!'; roundCol = '#fff'; }
+    roundMsg = PDEF[w].name + ' GOT AWAY!';
+  }
   if(w >= 0 && score[w] >= 3){ state = 'matchEnd'; roundMsg = PDEF[w].name + ' WINS THE MATCH!'; }
   else { state = 'roundEnd'; timer = 160; }
 }
@@ -470,7 +487,7 @@ function step(){
     if(timer <= 0){ state = 'play'; SFX.beep(880); }
     updParts(); return;
   }
-  for(const p of players) updP(p);
+  for(const p of players){ updP(p); if(p.dead && state === 'play' && --p.respawnT <= 0) respawn(p); }
   playerBump(); updBullets(); updPickups(); updParts();
   if(state === 'play') roundLogic();
   else if(state === 'roundEnd'){ if(escaper) { escT++; if(map.veh === 'heli'){ esc.y -= 1 + escT*0.09; esc.x += escT*0.04; } else esc.x += 1 + escT*0.13; escaper.x = map.zone.x + map.zone.w/2 + esc.x; escaper.y = map.zone.y + map.zone.h - 35 + esc.y; }
@@ -717,9 +734,11 @@ function drawPlayer(p){
   ctx.rotate(p.a);
   ctx.scale(p.dir, 1);
   const mode = (p.hurt > 0 && tick%4 < 2) ? 'flash' : p.dead ? 'dead' : 'live';
+  if(p.protect > 0 && tick%8 < 4) ctx.globalAlpha = 0.35;
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(getSprite(p.skin, mode), -SPR_W*PX/2, R - SPR_H*PX, SPR_W*PX, SPR_H*PX);
   if(p.weapon) drawGun(p.weapon);
+  ctx.globalAlpha = 1;
   ctx.restore();
 
   if(!p.dead && !p.escaped){
@@ -804,7 +823,7 @@ function drawHUD(){
 function drawMenu(){
   ctx.fillStyle = 'rgba(5,5,15,0.7)'; ctx.fillRect(0,0,W,H);
   txt('GETAWAY GOONS', W/2, 125, 84, '#ffd23f');
-  txt('Race to the getaway or knock your mate out. First to 3 wins.', W/2, 200, 22, '#fff');
+  txt('First to the getaway wins the round. Get knocked out and you respawn further back. First to 3 wins.', W/2, 200, 20, '#fff');
   const boxes = [[W/2-260, PDEF[0], 0], [W/2+260, PDEF[1], 1]];
   for(const [x,d,i] of boxes){
     ctx.fillStyle = 'rgba(255,255,255,0.07)'; rr(x-200, 250, 400, 240, 16); ctx.fill();
