@@ -175,7 +175,7 @@ const held = {};
 function mkPlayer(i){
   const d = PDEF[i], s = map.spawn[i];
   return { id:i, name:d.name, color:d.color, dark:d.dark, keys:d.keys, x:s[0], y:s[1], vx:0, vy:0, a:0, va:0, dir:1,
-           hp:4, gt:0, onG:false, fallen:false, dead:false, escaped:false, weapon:null, ammo:0, cd:0, hurt:0, lean:0, cp:0, respawnT:0, protect:0, skin:((chosen[i]|0) % SKINS.length + SKINS.length) % SKINS.length };
+           hp:4, gt:0, onG:false, fallen:false, dead:false, escaped:false, weapon:null, ammo:0, cd:0, hurt:0, lean:0, onHead:0, cp:0, respawnT:0, protect:0, skin:((chosen[i]|0) % SKINS.length + SKINS.length) % SKINS.length };
 }
 
 function newRound(){
@@ -277,11 +277,12 @@ function fire(p){
   if(--p.ammo <= 0) p.weapon = null;
 }
 
-function hitTest(p,x,y){
-  if(Math.hypot(p.x-x, p.y-y) < R+2) return true;
-  const hx = p.x + 44*Math.sin(p.a), hy = p.y - 44*Math.cos(p.a);
-  const mx = p.x + 22*Math.sin(p.a), my = p.y - 22*Math.cos(p.a);
-  return Math.hypot(hx-x, hy-y) < 15 || Math.hypot(mx-x, my-y) < 16;
+function hitTest(p,x,y){          // exact outline: is the point inside the head or body box?
+  for(const b of boxes(p)){
+    const dx = x-b.x, dy = y-b.y, lx = dx*b.c + dy*b.s, ly = -dx*b.s + dy*b.c;
+    if(Math.abs(lx) <= b.hw+2 && Math.abs(ly) <= b.hh+2) return true;
+  }
+  return false;
 }
 
 function damage(p,dmg,kx,ky,kva){
@@ -312,7 +313,7 @@ function explode(x,y,owner){
     parts.push({x, y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp, life:rand(20,45), max:45, col:['#ffd23f','#ff8c42','#ff4d4d','#777'][i%4], size:rand(3,8), g:0.05}); }
   for(const p of players){
     if(p.escaped) continue;
-    const dx = p.x-x, dy = p.y-y, d = Math.hypot(dx,dy) || 1;
+    const dx = p.x-x, dy = (p.y-18)-y, d = Math.hypot(dx,dy) || 1;
     if(d < 120){ const f = 1 - d/120; p.gt = 0;
       damage(p, p === owner ? 1 : (d < 60 ? 2 : 1), dx/d*15*f, dy/d*15*f - 5*f, (dx > 0 ? 1 : -1)*0.1*f); }
   }
@@ -326,34 +327,74 @@ function spawnPickup(){
 }
 
 /* ---------------- PHYSICS ---------------- */
-function collideRect(p,r){
-  const cx = clamp(p.x, r.x, r.x+r.w), cy = clamp(p.y, r.y, r.y+r.h);
-  let dx = p.x-cx, dy = p.y-cy; const d2 = dx*dx + dy*dy;
-  if(d2 >= R*R) return false;
-  let nx, ny;
-  if(d2 < 0.0001){ // centre inside the rect: push out the shortest way
-    const l = p.x-r.x, rr = r.x+r.w-p.x, t = p.y-r.y, b = r.y+r.h-p.y, m = Math.min(l,rr,t,b);
-    if(m === t){ nx=0; ny=-1; p.y = r.y-R; } else if(m === b){ nx=0; ny=1; p.y = r.y+r.h+R; }
-    else if(m === l){ nx=-1; ny=0; p.x = r.x-R; } else { nx=1; ny=0; p.x = r.x+r.w+R; }
-  } else {
-    const d = Math.sqrt(d2); nx = dx/d; ny = dy/d; p.x += nx*(R-d); p.y += ny*(R-d);
+/* Hitbox = the character's pixel outline: a head box and a body box (matching the sprite),
+   both rotating with the character. Used for terrain, bullets and standing on each other. */
+const SHAPES = [ {cx:2, cy:-44, hw:14, hh:12},    // head  (sprite cols 1-7, rows 0-5)
+                 {cx:0, cy:-6,  hw:12, hh:26} ];  // body + legs (cols 1-6, rows 6-18)
+function boxes(p){
+  const c = Math.cos(p.a), s = Math.sin(p.a), out = [];
+  for(const sh of SHAPES){ const lx = sh.cx*p.dir, ly = sh.cy; out.push({x:p.x + lx*c - ly*s, y:p.y + lx*s + ly*c, hw:sh.hw, hh:sh.hh, c, s}); }
+  return out;
+}
+function projR(b, nx, ny){ return b.hw*Math.abs(b.c*nx + b.s*ny) + b.hh*Math.abs(-b.s*nx + b.c*ny); }
+// separating-axis test, returns the push (normal pointing towards box a) or null
+function boxVsRect(b, r){
+  const rx = r.x + r.w/2, ry = r.y + r.h/2;
+  const axes = [[1,0],[0,1],[b.c,b.s],[-b.s,b.c]];
+  let best = null;
+  for(const [nx,ny] of axes){
+    const d = (b.x-rx)*nx + (b.y-ry)*ny;
+    const o = projR(b,nx,ny) + (r.w/2)*Math.abs(nx) + (r.h/2)*Math.abs(ny) - Math.abs(d);
+    if(o <= 0) return null;
+    if(!best || o < best.o) best = {o, nx: d < 0 ? -nx : nx, ny: d < 0 ? -ny : ny};
   }
-  const vn = p.vx*nx + p.vy*ny;
-  if(vn < 0){ p.vx -= vn*nx*(ny < -0.6 ? 1 : 1.3); p.vy -= vn*ny; }
-  return ny < -0.6;
+  return best;
+}
+function boxVsBox(a, b){
+  const axes = [[a.c,a.s],[-a.s,a.c],[b.c,b.s],[-b.s,b.c]];
+  let best = null;
+  for(const [nx,ny] of axes){
+    const d = (a.x-b.x)*nx + (a.y-b.y)*ny;
+    const o = projR(a,nx,ny) + projR(b,nx,ny) - Math.abs(d);
+    if(o <= 0) return null;
+    if(!best || o < best.o) best = {o, nx: d < 0 ? -nx : nx, ny: d < 0 ? -ny : ny};
+  }
+  return best;
+}
+function touchesRect(p, r){ return boxes(p).some(b => boxVsRect(b, r)); }
+
+function resolveTerrain(p){
+  let landed = false;
+  if(p.y > H + 200) return false;
+  for(let pass=0; pass<3; pass++){
+    let moved = false;
+    for(const r of map.plats){
+      if(r.x > p.x + 80 || r.x + r.w < p.x - 80) continue;
+      for(const b of boxes(p)){
+        const m = boxVsRect(b, r); if(!m) continue;
+        p.x += m.nx*m.o; p.y += m.ny*m.o; moved = true;
+        const vn = p.vx*m.nx + p.vy*m.ny;
+        if(vn < 0){ p.vx -= vn*m.nx*(m.ny < -0.6 ? 1 : 1.3); p.vy -= vn*m.ny; }
+        if(m.ny < -0.6) landed = true;
+        break;
+      }
+    }
+    if(!moved) break;
+  }
+  return landed;
 }
 
 function updP(p){
   if(p.escaped) return;
   p.vy = Math.min(p.vy + 0.5, 16);
   p.vx *= 0.995;
-  p.x += p.vx; p.y += p.vy;
   p.a += p.va; p.va *= 0.99;
   while(p.a > Math.PI) p.a -= Math.PI*2;
   while(p.a < -Math.PI) p.a += Math.PI*2;
 
   const wasOn = p.onG; let landed = false;
-  if(p.y < H + 200) for(const r of map.plats) if(collideRect(p,r)) landed = true;
+  for(let st=0; st<2; st++){ p.x += p.vx/2; p.y += p.vy/2; if(resolveTerrain(p)) landed = true; }
+  if(p.onHead > 0){ landed = true; p.onHead--; }     // standing on the other player's head
   p.onG = landed;
   if(landed){
     if(!wasOn && !p.fallen && (Math.abs(p.a) > 1.0 || p.dead)) { p.fallen = true; shake = Math.max(shake,2); }
@@ -370,8 +411,8 @@ function updP(p){
     else { p.va += -p.a*0.08; p.va *= 0.8; }
   } else p.gt--;
 
-  if(p.x < R){ p.x = R; p.vx = Math.abs(p.vx)*0.4; }
-  if(p.x > map.width-R){ p.x = map.width-R; p.vx = -Math.abs(p.vx)*0.4; }
+  if(p.x < 16){ p.x = 16; p.vx = Math.abs(p.vx)*0.4; }
+  if(p.x > map.width-16){ p.x = map.width-16; p.vx = -Math.abs(p.vx)*0.4; }
   if(p.y > map.deathY && !p.dead){
     if(map.name === 'THE DOCKS'){ SFX.splash(); for(let i=0;i<20;i++) parts.push({x:p.x, y:645, vx:rand(-3,3), vy:rand(-7,-2), life:30, max:30, col:'#9ad1ff', size:rand(2,5), g:0.3}); }
     kill(p);
@@ -382,13 +423,26 @@ function updP(p){
 }
 
 function playerBump(){
-  const [a,b] = players; if(a.escaped || b.escaped) return;
-  const dx = b.x-a.x, dy = b.y-a.y, d = Math.hypot(dx,dy);
-  if(d > 0 && d < 2*R){
-    const nx = dx/d, ny = dy/d, pen = (2*R-d)/2;
-    a.x -= nx*pen; a.y -= ny*pen; b.x += nx*pen; b.y += ny*pen;
-    const rv = (b.vx-a.vx)*nx + (b.vy-a.vy)*ny;
-    if(rv < 0){ const j = -1.6*rv/2; a.vx -= j*nx; a.vy -= j*ny; b.vx += j*nx; b.vy += j*ny; a.va -= nx*0.02; b.va += nx*0.02; }
+  const [a,b] = players; if(!a || !b || a.escaped || b.escaped) return;
+  if(Math.abs(a.x-b.x) > 140 || Math.abs(a.y-b.y) > 160) return;
+  for(let pass=0; pass<2; pass++){
+    let hit = null;
+    for(const ba of boxes(a)){ for(const bb of boxes(b)){ const m = boxVsBox(ba, bb); if(m && (!hit || m.o > hit.o)) hit = m; } }
+    if(!hit) return;
+    const {nx, ny, o} = hit;   // normal points from b towards a
+    if(ny < -0.6){             // a is on top of b: stand on b's head
+      a.x += nx*o; a.y += ny*o;
+      if(a.vy > b.vy) a.vy = b.vy;
+      a.vx += (b.vx - a.vx)*0.25; a.onHead = 2; a.gt = 6;
+    } else if(ny > 0.6){       // b is on top of a
+      b.x -= nx*o; b.y -= ny*o;
+      if(b.vy > a.vy) b.vy = a.vy;
+      b.vx += (a.vx - b.vx)*0.25; b.onHead = 2; b.gt = 6;
+    } else {                   // side-on: shove each other apart
+      a.x += nx*o/2; a.y += ny*o/2; b.x -= nx*o/2; b.y -= ny*o/2;
+      const rv = (a.vx-b.vx)*nx + (a.vy-b.vy)*ny;
+      if(rv < 0){ const j = -1.5*rv/2; a.vx += j*nx; a.vy += j*ny; b.vx -= j*nx; b.vy -= j*ny; a.va += nx*0.015; b.va -= nx*0.015; }
+    }
   }
 }
 
@@ -422,7 +476,7 @@ function updPickups(){
     const k = pickups[i];
     for(const p of players){
       if(p.dead || p.escaped) continue;
-      if(Math.hypot(p.x-k.x, p.y-k.y) < 34){
+      if(Math.abs(p.x-k.x) < 30 && k.y > p.y-70 && k.y < p.y+34){
         p.weapon = k.type; p.ammo = AMMO[k.type]; SFX.pick();
         pops.push({x:k.x, y:k.y-30, t:50, s:WNAME[k.type], c:WCOL[k.type]});
         pickups.splice(i,1); if(pickT < 120) pickT = 240; break;
@@ -438,7 +492,6 @@ function updParts(){
 
 function puff(p){ for(let i=0;i<6;i++) parts.push({x:p.x+rand(-10,10), y:p.y+R, vx:rand(-1.5,1.5), vy:rand(-1.2,0), life:18, max:18, col:'rgba(220,220,220,1)', size:rand(2,4), g:0}); }
 
-function circleRect(p,r){ const cx = clamp(p.x,r.x,r.x+r.w), cy = clamp(p.y,r.y,r.y+r.h); return Math.hypot(p.x-cx, p.y-cy) < R; }
 
 function roundLogic(){
   if(escaper){
@@ -451,7 +504,7 @@ function roundLogic(){
     return;
   }
   for(const p of players){
-    if(!p.dead && circleRect(p, map.zone)){
+    if(!p.dead && touchesRect(p, map.zone)){
       escaper = p; p.escaped = true; p.a = 0; p.va = 0; p.vx = 0; p.vy = 0; escT = 0; SFX.win(); return;
     }
   }
@@ -722,7 +775,7 @@ function drawGun(w){   // pixel-style guns, held at the hand (local x ~6, y ~-6)
 
 function drawPlayer(p){
   ctx.save();
-  ctx.translate(p.x, p.y + (1 - Math.abs(Math.cos(p.a)))*4);
+  ctx.translate(p.x, p.y);
   ctx.rotate(p.a);
   ctx.scale(p.dir, 1);
   const mode = (p.hurt > 0 && tick%4 < 2) ? 'flash' : p.dead ? 'dead' : 'live';
