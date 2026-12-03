@@ -74,9 +74,15 @@ const WNAME = {pistol:'PISTOL', shotgun:'SHOTGUN', rocket:'ROCKET'};
 const WCOL = {pistol:'#ffd23f', shotgun:'#ff8c42', rocket:'#ff4d4d'};
 const TYPES = ['pistol','pistol','shotgun','shotgun','rocket'];
 const PDEF = [
-  {name:'RED',  color:'#e63946', dark:'#8d1b24', keys:['KeyA','KeyD'],          label:'A  /  D'},
-  {name:'BLUE', color:'#3a86ff', dark:'#1d4799', keys:['ArrowLeft','ArrowRight'], label:'←  /  →'}
+  {name:'RED',  color:'#e63946', dark:'#8d1b24', keys:['KeyW','KeyE','KeyR'], label:'W  /  E', fire:'R'},
+  {name:'BLUE', color:'#3a86ff', dark:'#1d4799', keys:['KeyI','KeyO','KeyP'], label:'I  /  O', fire:'P'}
 ];
+const MAXLEAN = Math.PI/4;               // 45 degrees
+const LEAN_NAMES = ['VERY SLOW','SLOW','NORMAL','FAST','VERY FAST'];
+const LEAN_FRAMES = [55,40,28,19,13];    // frames to reach full 45-degree lean
+let leanLevel = 2;
+try { const s = parseInt(localStorage.getItem('gg_lean')); if(s >= 0 && s < 5) leanLevel = s; } catch(e){}
+function saveLean(){ try { localStorage.setItem('gg_lean', String(leanLevel)); } catch(e){} }
 
 let state = 'menu', timer = 0, map = MAPS[0], mapIdx = 0, players = [], bullets = [], parts = [], pickups = [], pops = [];
 let pickT = 0, score = [0,0], deathT = 0, escaper = null, escT = 0, esc = {x:0,y:0}, shake = 0, tick = 0, roundMsg = '', roundCol = '#fff', scroll = 0;
@@ -85,7 +91,7 @@ const held = {};
 function mkPlayer(i){
   const d = PDEF[i], s = map.spawn[i];
   return { id:i, name:d.name, color:d.color, dark:d.dark, keys:d.keys, x:s[0], y:s[1], vx:0, vy:0, a:0, va:0, dir:1,
-           hp:4, gt:0, onG:false, fallen:false, dead:false, escaped:false, weapon:null, ammo:0, cd:0, hurt:0 };
+           hp:4, gt:0, onG:false, fallen:false, dead:false, escaped:false, weapon:null, ammo:0, cd:0, hurt:0, lean:0 };
 }
 
 function newRound(){
@@ -105,39 +111,51 @@ addEventListener('keydown', e => {
   held[e.code] = true; audio();
   if(state === 'menu' || state === 'matchEnd'){
     if(e.code === 'Space' || e.code === 'Enter'){ score = [0,0]; newRound(); }
+    if(state === 'menu' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')){
+      leanLevel = clamp(leanLevel + (e.code === 'ArrowRight' ? 1 : -1), 0, 4); saveLean(); SFX.beep(500 + leanLevel*80);
+    }
     return;
   }
   if(e.code === 'Escape'){ state = 'menu'; return; }
-  if(state === 'play' || state === 'roundEnd'){
-    for(const p of players){ if(e.code === p.keys[0]) press(p,-1); if(e.code === p.keys[1]) press(p,1); }
+  for(const p of players){
+    if(e.code === p.keys[0]) p.lean = -1;
+    if(e.code === p.keys[1]) p.lean = 1;
+    if(e.code === p.keys[2] && (state === 'play' || state === 'roundEnd')) fire(p);
   }
 });
-addEventListener('keyup', e => { held[e.code] = false; });
-addEventListener('blur', () => { for(const k in held) held[k] = false; });
+addEventListener('keyup', e => {
+  held[e.code] = false;
+  for(const p of players){
+    const d = e.code === p.keys[0] ? -1 : e.code === p.keys[1] ? 1 : 0;
+    if(!d || p.lean !== d) continue;
+    const other = held[p.keys[d < 0 ? 1 : 0]] ? -d : 0;
+    p.lean = other;
+    if(state === 'play' || state === 'roundEnd') release(p, d);
+  }
+});
+addEventListener('blur', () => { for(const k in held) held[k] = false; for(const p of players) p.lean = 0; });
 
-function press(p,d){
-  if(p.dead || p.escaped) return;
+// Hold a jump key to lean (max 45 degrees), release it to jump the way you're leaning.
+function release(p,d){
+  if(p.dead || p.escaped || p.gt <= 0) return;
   if(p.fallen){
-    if(p.gt > 0){ p.vy = -7.5; p.vx = d*2.5; p.va = -Math.sign(p.a || 1)*0.055; p.fallen = false; p.gt = 0; p.dir = d; SFX.jump(); puff(p); }
+    p.vy = -8; p.vx = d*2.5; p.va = -Math.sign(p.a || 1)*0.055; p.fallen = false; p.gt = 0; p.dir = d; SFX.jump(); puff(p);
     return;
   }
-  p.dir = d;
-  if(p.gt > 0){
-    const s = Math.sin(p.a), c = Math.cos(p.a);
-    p.vx = p.vx*0.3 + d*4.3 + s*5;
-    p.vy = -11.5*Math.max(0.55, c);
-    p.va += d*0.012;
-    p.gt = 0; p.onG = false;
-    SFX.jump(); puff(p);
-  }
-  fire(p);
+  const s = Math.sin(p.a), c = Math.cos(p.a), J = 12.5;
+  p.vx = p.vx*0.2 + s*J;
+  p.vy = -c*J;
+  p.va = Math.sign(p.a)*0.004;
+  p.dir = p.a > 0.02 ? 1 : p.a < -0.02 ? -1 : d;
+  p.gt = 0; p.onG = false;
+  SFX.jump(); puff(p);
 }
 
 /* ---------------- WEAPONS ---------------- */
 function fire(p){
   if(!p.weapon || p.cd > 0 || p.dead) return;
   const c = Math.cos(p.a), s = Math.sin(p.a), d = p.dir;
-  const ax = d*c, ay = d*s;
+  const aimA = p.a*0.3, ax = d*Math.cos(aimA), ay = d*Math.sin(aimA);
   const lx = d*32, ly = -4;
   const mx = p.x + lx*c - ly*s, my = p.y + lx*s + ly*c;
   const w = p.weapon;
@@ -216,11 +234,6 @@ function collideRect(p,r){
 
 function updP(p){
   if(p.escaped) return;
-  const L = held[p.keys[0]], Rk = held[p.keys[1]];
-  if(!p.dead && !p.fallen && !p.onG && state !== 'count'){
-    if(L){ p.va -= 0.0012; p.vx -= 0.05; }
-    if(Rk){ p.va += 0.0012; p.vx += 0.05; }
-  }
   p.vy = Math.min(p.vy + 0.5, 16);
   p.vx *= 0.995;
   p.x += p.vx; p.y += p.vy;
@@ -236,7 +249,14 @@ function updP(p){
     p.gt = 6;
     p.vx *= 0.82;
     if(p.fallen){ const tgt = p.a >= 0 ? Math.PI/2 : -Math.PI/2; p.va += (tgt-p.a)*0.05; p.va *= 0.7; }
-    else { p.va += -p.a*0.04; p.va *= 0.92; }
+    else if(p.lean && !p.dead && state !== 'count'){
+      // leaning: rotate towards the 45-degree limit at the chosen lean speed
+      const rate = MAXLEAN / LEAN_FRAMES[leanLevel], tgt = p.lean*MAXLEAN;
+      p.dir = p.lean;
+      if(Math.abs(tgt - p.a) <= rate) p.a = tgt; else p.a += Math.sign(tgt - p.a)*rate;
+      p.va = 0;
+    }
+    else { p.va += -p.a*0.08; p.va *= 0.8; }
   } else p.gt--;
 
   if(p.x < R){ p.x = R; p.vx = Math.abs(p.vx)*0.4; }
@@ -557,8 +577,9 @@ function drawHUD(){
   txt(score[0] + '  :  ' + score[1], W/2, 39, 30, '#fff');
   txt(PDEF[1].name, W/2+110, 39, 22, PDEF[1].color);
   txt(map.name + '  •  FIRST TO 3', W/2, 80, 13, 'rgba(255,255,255,0.8)');
-  txt('RED: A / D', 20, 30, 14, PDEF[0].color, 'left');
-  txt('BLUE: ← / →', W-20, 30, 14, PDEF[1].color, 'right');
+  txt('RED: W / E  •  R fire', 20, 30, 14, PDEF[0].color, 'left');
+  txt('BLUE: I / O  •  P fire', W-20, 30, 14, PDEF[1].color, 'right');
+  txt('ESC = menu / settings', 20, 52, 11, 'rgba(255,255,255,0.6)', 'left', false);
 }
 
 function drawMenu(){
@@ -570,13 +591,15 @@ function drawMenu(){
     ctx.fillStyle = 'rgba(255,255,255,0.07)'; rr(x-190, 270, 380, 210, 16); ctx.fill();
     ctx.strokeStyle = d.color; ctx.lineWidth = 3; rr(x-190, 270, 380, 210, 16); ctx.stroke();
     txt(d.name, x, 305, 34, d.color);
-    txt(d.label, x, 365, 46, '#fff');
-    txt('jump left  /  jump right', x, 415, 18, '#ccc', 'center', false);
-    txt('hold in the air to lean', x, 445, 16, '#aaa', 'center', false);
+    txt(d.label, x, 360, 46, '#fff');
+    txt('hold to lean, release to jump', x, 405, 18, '#ccc', 'center', false);
+    txt(d.fire + '  =  fire weapon', x, 445, 24, '#ffd23f');
   }
-  txt('Grab a weapon crate. Jumping fires it, and so does tapping in mid-air.', W/2, 530, 20, '#fff');
-  txt('Land too tilted and you fall over. Tap to flop back up!', W/2, 562, 20, '#fff');
-  if(Math.floor(tick/30)%2 === 0) txt('PRESS SPACE TO START', W/2, 640, 36, '#7CFC9A');
+  txt('You can lean up to 45°. More lean = longer, flatter jump. Little lean = high jump.', W/2, 520, 19, '#fff');
+  ctx.fillStyle = 'rgba(255,255,255,0.08)'; rr(W/2-230, 548, 460, 52, 12); ctx.fill();
+  txt('LEAN SPEED:   ◀  ' + LEAN_NAMES[leanLevel] + '  ▶', W/2, 574, 24, '#7fd6ff');
+  txt('change with ← → arrow keys', W/2, 614, 14, '#aaa', 'center', false);
+  if(Math.floor(tick/30)%2 === 0) txt('PRESS SPACE TO START', W/2, 668, 34, '#7CFC9A');
 }
 
 function draw(){
