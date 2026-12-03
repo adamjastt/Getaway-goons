@@ -281,7 +281,7 @@ function fire(p){
     for(let i=-2;i<=2;i++){ const sp = i*0.1 + rand(-0.03,0.03), cc = Math.cos(sp), ss = Math.sin(sp);
       const vx = (ax*cc - ay*ss)*13, vy = (ax*ss + ay*cc)*13;
       bullets.push({x:mx, y:my, vx, vy, owner:p, type:'pellet', life:24}); }
-    p.vx -= ax*4.5; p.vy -= ay*4.5; p.va -= d*0.03; SFX.shotgun(); shake = Math.max(shake,4);
+    p.vx -= ax*4.5; p.vy -= ay*4.5; p.va -= d*0.03; SFX.shotgun();
   } else if(w === 'rocket'){
     bullets.push({x:mx, y:my, vx:ax*8.5, vy:ay*8.5, owner:p, type:'rocket', life:150});
     p.vx -= ax*5; p.vy -= ay*5; SFX.rocket();
@@ -322,7 +322,7 @@ function respawn(p){
 }
 
 function explode(x,y,owner){
-  shake = 16; SFX.boom();
+  SFX.boom();
   for(let i=0;i<40;i++){ const a = rand(0,Math.PI*2), sp = rand(1,8);
     parts.push({x, y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp, life:rand(20,45), max:45, col:['#ffd23f','#ff8c42','#ff4d4d','#777'][i%4], size:rand(3,8), g:0.05}); }
   for(const p of players){
@@ -423,8 +423,10 @@ function updP(p){
       p.va += p.vx*0.011 + Math.sign(p.a || p.vx)*hard*0.02;
       p.landT = 30;
       if(!p.dead){ for(let i=0;i<5+hard*8;i++){ const f = footPoint(p); parts.push({x:f.x+rand(-12,12), y:f.y-2, vx:rand(-2,2), vy:rand(-1.5,-0.2), life:16, max:16, col:'rgba(220,220,220,1)', size:rand(2,4), g:0.02}); }
-        tone(110 - hard*40, 0.09, 'square', 0.03 + hard*0.03, 50); if(hard > 0.75) shake = Math.max(shake, 3); }
-      if(!p.fallen && (Math.abs(p.a) > 1.15 || p.dead)) { p.fallen = true; shake = Math.max(shake,2); }
+        tone(110 - hard*40, 0.09, 'square', 0.03 + hard*0.03, 50); }
+      // hard landings: the body takes the hit - a small bounce and an extra lurch, like a ragdoll
+      if(hard > 0.82 && !p.fallen){ p.vy = -impactVy*0.15; p.vx *= 0.75; p.va += Math.sign(p.a || p.vx || 1)*(hard-0.82)*0.12; p.landT = 40; }
+      if(!p.fallen && (Math.abs(p.a) > 1.15 || p.dead)) { p.fallen = true; }
     }
     p.gt = 6;
     p.vx *= p.landT > 22 ? 0.9 : 0.8;
@@ -555,7 +557,6 @@ function endRound(w, escaped){
 
 function step(){
   tick++;
-  shake *= 0.85; if(shake < 0.3) shake = 0;
   if(map.name === 'RUNAWAY TRAIN') scroll += 9;
   if(state === 'menu') return;
   if(state !== 'matchEnd' || true) updCam(false);
@@ -930,7 +931,6 @@ function drawScene(){
 
 function draw(){
   ctx.save();
-  if(shake) ctx.translate(rand(-shake,shake), rand(-shake,shake));
   if(state === 'menu'){ cam = {x:0,y:0,z:1}; viewW = W; drawScene(); }
   else {
     viewW = VW;
